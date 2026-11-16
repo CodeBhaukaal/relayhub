@@ -1,0 +1,8 @@
+# Automatic Let's Encrypt HTTPS. DNS of $RELAYHUB_DOMAIN must point to this server, ports 80/443 open.
+{$RELAYHUB_DOMAIN} {
+	encode gzip
+	reverse_proxy relayhub:8090 {
+		flush_interval -1
+	}
+	header Strict-Transport-Security "max-age=31536000"
+}

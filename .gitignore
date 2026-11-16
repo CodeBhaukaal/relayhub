@@ -1,0 +1,22 @@
+# secrets & local state
+.env
+**/.env
+data/
+*.db
+*.db-*
+firmware/relay_node/config.h
+# build output
+node_modules/
+frontend/dist/
+backend/web/dist/*
+!backend/web/dist/.gitkeep
+backend/relayhub.exe
+*.exe
+firmware/build/
+# generated deploy copy (scripts/package-deploy.sh)
+deploy/app/
+deploy/backups/
+# private notes
+PLAN.md
+firmware/**/build/
+*.tsbuildinfo
