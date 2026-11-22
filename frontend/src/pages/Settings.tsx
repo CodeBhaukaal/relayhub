@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { RefreshCw, ShieldAlert, ShieldCheck, Smartphone, Download, CheckCircle2 } from 'lucide-react'
 import { api } from '../api'
 import { useStore } from '../store'
 import { PageHeader, Pill } from '../components/ui'
@@ -40,6 +40,7 @@ export default function SettingsPage() {
           )}
           {sys?.tlsHostnameVerified && <p className="mt-4 flex gap-2 text-xs text-emerald-600"><ShieldCheck size={16} />TLS fully verified.</p>}
         </section>
+        <InstallCard />
         <section className="card p-5">
           <h2 className="mb-4 font-semibold">Change password</h2>
           <form onSubmit={change} className="space-y-3">
@@ -51,5 +52,41 @@ export default function SettingsPage() {
         </section>
       </div>
     </>
+  )
+}
+
+/** Install RelayHub as an app: Chrome/Edge native prompt, iPhone instructions, or "already installed". */
+function InstallCard() {
+  const [prompt, setPrompt] = useState<any>((window as any).__rhInstall || null)
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent)
+  const inApp = /RelayHubApp/.test(navigator.userAgent)
+  useEffect(() => {
+    const h = () => setPrompt((window as any).__rhInstall)
+    window.addEventListener('rh:installable', h)
+    return () => window.removeEventListener('rh:installable', h)
+  }, [])
+  const install = async () => {
+    if (!prompt) return
+    prompt.prompt()
+    await prompt.userChoice.catch(() => {})
+    ;(window as any).__rhInstall = null
+    setPrompt(null)
+  }
+  return (
+    <section className="card p-5 lg:col-span-2">
+      <h2 className="mb-2 flex items-center gap-2 font-semibold"><Smartphone size={18} />Mobile app</h2>
+      {standalone || inApp ? (
+        <p className="flex items-center gap-2 text-sm text-emerald-600"><CheckCircle2 size={16} />RelayHub is running as an installed app.</p>
+      ) : (
+        <div className="space-y-3 text-sm">
+          <p className="muted">Install RelayHub on your phone or PC – it opens full-screen from the home screen like a normal app.</p>
+          {prompt && <button className="btn-primary" onClick={install}><Download size={16} />Install app</button>}
+          {!prompt && !ios && <p><b>Android (Chrome):</b> menu <b>⋮</b> → <b>Install app</b> / <b>Add to Home screen</b>. <span className="muted">Needs the site on https.</span></p>}
+          {ios && <p><b>iPhone / iPad (Safari):</b> tap <b>Share</b> → <b>Add to Home Screen</b>.</p>}
+          <p className="muted text-xs">Prefer an APK file? Open <b>RelayHub Flasher → Mobile App</b> on a PC: it builds an Android app for this website and shows a QR code to install it.</p>
+        </div>
+      )}
+    </section>
   )
 }

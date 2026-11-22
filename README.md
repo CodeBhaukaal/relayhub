@@ -104,6 +104,49 @@ Open **http://localhost:8090** and sign in with `ADMIN_USERNAME` / `ADMIN_INITIA
 
 **Board:** ESP32-WROOM-32 (any "ESP32 Dev Module") · **Core:** esp32 3.3.x · **Library:** ArduinoJson 7
 
+### Easiest: RelayHub Flasher (Windows EXE, no commands)
+
+Download **`RelayHub-Flasher.exe`** from the [latest release](https://github.com/CodeBhaukaal/relayhub/releases/latest). It is a single file, so just double-click it.
+
+| Tab | What it does |
+|---|---|
+| **ESP32 – Flash & Setup** | Detects the board on plug-in, flashes the bundled firmware, writes the hotspot name/password, the setup-page login, Wi-Fi and cloud credentials over USB, then checks that the board comes online. **Only the hotspot is required.** Leave Wi-Fi/cloud empty and fill them in later on the setup page. |
+| **ESP32 – Tools** | Detect chip · save settings only · open hotspot now · reboot · factory reset · erase flash · backup firmware · install USB driver (CP210x / CH340 / CH9102 / FTDI) |
+| **📱 Mobile App** | Turns your website URL into a signed Android APK (WebView). Install it on the phone with a QR code. |
+| **Arduino Uno / Nano** | Uploads `.hex` sketches (STK500, 115200 / 57600) |
+| **Serial monitor** | Live board console |
+
+- 32 UI languages, including all 22 scheduled languages of India.
+- Manuals: [हिंदी](tools/flasher/USER_MANUAL.md) · [English](tools/flasher/USER_MANUAL_EN.md) · [中文](tools/flasher/USER_MANUAL_ZH.md)
+- Build it yourself: `powershell -ExecutionPolicy Bypass -File toolslasheruild_exe.ps1`. This installs Python packages, arduino-cli and the ESP32 core automatically, compiles the firmware, builds the APK template and the EXE, then runs a self-test. Use `-SkipApk` to skip the APK template.
+
+### Setup page (hotspot / captive portal)
+
+The hotspot opens in any of these cases:
+- after **3 quick power ON/OFF cycles** (each ON for 2–3 s; leave it ON after the third),
+- after **3 minutes without Wi-Fi**,
+- when **BOOT is held for 5 s**,
+- on first boot when Wi-Fi or cloud credentials are missing (stays open 30 min).
+
+On the phone, join the hotspot. The setup page **opens by itself**; if not, open `http://192.168.4.1`. Then:
+
+- **Login first.** The default is `admin` / `admin`. Set your own in the Flasher or on the page. After 5 wrong attempts the page locks for 1 minute. Factory reset restores `admin` / `admin`.
+- **Status** shows Wi-Fi, IP address, signal, cloud connection, Device ID, MAC and firmware.
+- Change or forget Wi-Fi · add, edit or clear the cloud credentials (Device ID, MQTT password, broker) · rename the hotspot and change its password · change the login · factory reset (type `RESET`).
+- The page is English only and served gzipped (~4 KB) to keep the firmware small.
+
+**Flasher troubleshooting**
+
+| Message | Fix |
+|---|---|
+| *board did not answer after the flash* | The Flasher resets the board twice by itself. If it still fails, press **EN/RST** once, or re-plug USB, then run **Flash & Set up** again with *Flash firmware* unticked. |
+| *Failed to connect* | Hold **BOOT**, tap **EN**, release BOOT, then retry |
+| *port busy / Access denied* | Close Arduino IDE and other serial monitors |
+| No COM port | Use a USB **data** cable, then **Tools → Install USB driver** |
+| Wi-Fi fails | ESP32 supports **2.4 GHz only** |
+
+### Manual build
+
 ```bash
 cp firmware/relay_node/config.example.h firmware/relay_node/config.h   # set your broker host
 arduino-cli lib install ArduinoJson@7.2.1
@@ -114,8 +157,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32 -p COM3 firmware/relay_node
 **Onboard a board**
 
 1. Dashboard → **Devices → Add device** → copy the Device ID + MQTT password (shown once).
-2. First boot (or hold **BOOT 5 s**) → join Wi-Fi `RelayHub-XXXX` → open `http://192.168.4.1` → pick a **2.4 GHz** network, enter Wi-Fi + device credentials → Save.
-   *Or over USB serial (115200):* `SET ssid …` · `SET pass …` · `SET dev …` · `SET mqttpass …` · `REBOOT`
+2. Use the **RelayHub Flasher**, or: first boot → join Wi-Fi `RelayHub-XXXX` → open `http://192.168.4.1` → pick a **2.4 GHz** network, enter Wi-Fi + device credentials → Save.
+   *Or over USB serial (115200):* `SET ssid …` · `SET pass …` · `SET dev …` · `SET mqttpass …` · `SET apssid …` · `SET appw …` · `REBOOT`
 3. The board shows up **Online** — map widgets to its channels.
 
 **Default wiring** (changeable per channel in the UI)
@@ -124,10 +167,12 @@ arduino-cli upload  --fqbn esp32:esp32:esp32 -p COM3 firmware/relay_node
 |---|---|---|---|---|---|---|---|---|
 | GPIO | 16 | 17 | 18 | 19 | 21 | 22 | 23 | 25 |
 
-Allowed outputs: `4 13 14 16 17 18 19 21 22 23 25 26 27 32 33`. Blocked: strapping `0 2 5 12 15`, UART `1 3`, flash `6–11`, input-only `34–39`.
+Every pin can be assigned in the UI's board map as **relay/output**, **digital input** or **analog sensor** (ADC1: 32–39). Reserved: BOOT `0`, status LED `2`, UART `1 3`, flash `6–11`; strapping pins `5 12 15` are allowed with a warning; `34–39` are input-only.
+
+**Wi-Fi recovery without USB:** the board opens its setup hotspot after 3 min without Wi-Fi, or when power is switched ON/OFF 3 times quickly (each ON < 8 s). Hold **BOOT 5 s** also works. See *Setup page* above.
 Status LED (GPIO2): **solid** = cloud connected · **slow blink** = Wi-Fi only · **fast blink** = offline / setup.
 
-Serial console commands: `STATUS` · `AP` · `SELFTEST` (crypto interop check) · `REBOOT` · `FACTORY`.
+Serial console commands: `SET`/`SETX` (keys `ssid pass dev mqttpass broker apssid appw webuser webpass`) · `INFO` (JSON) · `SCAN` · `STATUS` · `AP` · `SELFTEST` (crypto interop check) · `REBOOT` · `FACTORY`.
 
 > ⚡ Test with low-voltage loads first. Mains wiring must use properly rated, isolated relay modules, fusing and an enclosure, installed by a qualified person.
 

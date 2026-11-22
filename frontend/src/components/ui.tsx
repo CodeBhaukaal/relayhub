@@ -35,7 +35,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
       <div role="dialog" aria-modal="true" aria-label={title}
         className={`card w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'} max-h-[92vh] overflow-y-auto rounded-b-none sm:rounded-2xl`}
         onMouseDown={e => e.stopPropagation()}>
-        <div className="sticky top-0 flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.07] bg-inherit px-5 py-4">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.07] bg-inherit px-5 py-4">
           <h2 className="font-semibold">{title}</h2>
           <button className="rounded-lg p-1.5 hover:bg-zinc-100 dark:hover:bg-white/10" onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>

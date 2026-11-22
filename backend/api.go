@@ -14,11 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// ESP32-WROOM-32 output-safe GPIOs. Excluded: 0,2,5,12,15 (strapping),
-// 1,3 (UART0), 6-11 (SPI flash), 34-39 (input only).
-var safeGPIO = map[int]bool{4: true, 13: true, 14: true, 16: true, 17: true, 18: true, 19: true, 21: true, 22: true, 23: true, 25: true, 26: true, 27: true, 32: true, 33: true}
-
-const maxChannels = 16
+// Pin rules live in gpio.go (gpioCatalog). Must match MAX_CH in the firmware.
+const maxChannels = 24
 
 var deviceIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,31}$`)
 
@@ -55,6 +52,7 @@ func (a *App) routes(m *http.ServeMux) {
 
 type Channel struct {
 	ID            int    `json:"id"`
+	Kind          string `json:"kind"` // relay | input | analog
 	Gpio          int    `json:"gpio"`
 	ActiveLow     bool   `json:"activeLow"`
 	Label         string `json:"label"`
@@ -79,7 +77,7 @@ type Device struct {
 }
 
 func (a *App) loadChannels(dev string) []Channel {
-	rows, err := a.db.Query(`SELECT channel_id,gpio_pin,active_low,label,default_policy,last_reported_state,reported_at FROM relay_channels WHERE device_id=? ORDER BY channel_id`, dev)
+	rows, err := a.db.Query(`SELECT channel_id,kind,gpio_pin,active_low,label,default_policy,last_reported_state,reported_at FROM relay_channels WHERE device_id=? ORDER BY channel_id`, dev)
 	out := []Channel{}
 	if err != nil {
 		return out
@@ -88,7 +86,7 @@ func (a *App) loadChannels(dev string) []Channel {
 	for rows.Next() {
 		var c Channel
 		var al int
-		rows.Scan(&c.ID, &c.Gpio, &al, &c.Label, &c.DefaultPolicy, &c.State, &c.ReportedAt)
+		rows.Scan(&c.ID, &c.Kind, &c.Gpio, &al, &c.Label, &c.DefaultPolicy, &c.State, &c.ReportedAt)
 		c.ActiveLow = al == 1
 		out = append(out, c)
 	}
@@ -158,16 +156,16 @@ func defaultChannels(n int) []Channel {
 	pins := []int{16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 13, 14, 4}
 	out := []Channel{}
 	for i := 0; i < n && i < len(pins); i++ {
-		out = append(out, Channel{ID: i + 1, Gpio: pins[i], ActiveLow: true, Label: fmt.Sprintf("Relay %d", i+1), DefaultPolicy: "off"})
+		out = append(out, Channel{ID: i + 1, Kind: "relay", Gpio: pins[i], ActiveLow: true, Label: fmt.Sprintf("Relay %d", i+1), DefaultPolicy: "off"})
 	}
 	return out
 }
 
 func (a *App) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		Channels int    `json:"channels"`
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Channels json.RawMessage `json:"channels"` // number (N default relays) or [{gpio,kind,label,activeLow}]
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -180,11 +178,28 @@ func (a *App) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, "device id: 3-32 chars, lowercase letters, digits, dashes")
 		return
 	}
-	if in.Channels <= 0 {
-		in.Channels = 8
+	var chs []Channel
+	var n int
+	if len(in.Channels) == 0 || json.Unmarshal(in.Channels, &n) == nil {
+		if n <= 0 {
+			n = 8
+		}
+		if n > 15 {
+			jsonErr(w, 400, "at most 15 default relay pins; pick pins individually for more")
+			return
+		}
+		chs = defaultChannels(n)
+	} else if err := json.Unmarshal(in.Channels, &chs); err != nil {
+		jsonErr(w, 400, "channels: number or list of {gpio,kind,label}")
+		return
+	} else {
+		for i := range chs {
+			chs[i].ID = i + 1
+			normalizeChannel(&chs[i])
+		}
 	}
-	if in.Channels > len(safeGPIO) {
-		jsonErr(w, 400, fmt.Sprintf("an ESP32-WROOM-32 has at most %d safe output pins", len(safeGPIO)))
+	if err := validateChannels(chs); err != nil {
+		jsonErr(w, 400, err.Error())
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -202,14 +217,14 @@ func (a *App) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, _ := a.db.Begin()
 	tx.Exec(`INSERT INTO devices(id,display_name,credentials_ref,created_at) VALUES (?,?,?,?)`, in.ID, in.Name, "emqx:"+authnID+":"+in.ID, time.Now().Unix())
-	for _, c := range defaultChannels(in.Channels) {
-		tx.Exec(`INSERT INTO relay_channels(device_id,channel_id,gpio_pin,active_low,label,default_policy) VALUES (?,?,?,?,?,?)`, in.ID, c.ID, c.Gpio, 1, c.Label, c.DefaultPolicy)
+	for _, c := range chs {
+		tx.Exec(`INSERT INTO relay_channels(device_id,channel_id,kind,gpio_pin,active_low,label,default_policy) VALUES (?,?,?,?,?,?,?)`, in.ID, c.ID, c.Kind, c.Gpio, b2i(c.ActiveLow), c.Label, c.DefaultPolicy)
 	}
 	if err := tx.Commit(); err != nil {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	a.audit(in.ID, "device_added", map[string]any{"by": actor(r), "channels": in.Channels})
+	a.audit(in.ID, "device_added", map[string]any{"by": actor(r), "channels": len(chs)})
 	d, _ := a.getDevice(in.ID)
 	// Password returned exactly once; not stored by RelayHub (EMQX keeps a salted hash).
 	writeJSON(w, 201, map[string]any{"device": d, "mqttUsername": in.ID, "mqttPassword": pass, "broker": a.cfg.BrokerURL})
@@ -268,6 +283,27 @@ func (a *App) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 
 // ---------------- channels ----------------
 
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// normalizeChannel fills defaults for fields a client may omit.
+func normalizeChannel(c *Channel) {
+	if c.Kind == "" {
+		c.Kind = "relay"
+	}
+	if c.DefaultPolicy == "" || c.Kind != "relay" {
+		c.DefaultPolicy = "off"
+	}
+	c.Label = strings.TrimSpace(c.Label)
+	if c.Label == "" {
+		c.Label = kindLabel(c.Kind, c.ID)
+	}
+}
+
 func validateChannels(chs []Channel) error {
 	if len(chs) == 0 || len(chs) > maxChannels {
 		return fmt.Errorf("1..%d channels required", maxChannels)
@@ -277,8 +313,18 @@ func validateChannels(chs []Channel) error {
 		if c.ID < 1 || c.ID > 32 || seenID[c.ID] {
 			return fmt.Errorf("invalid or duplicate channel id %d", c.ID)
 		}
-		if !safeGPIO[c.Gpio] {
-			return fmt.Errorf("GPIO %d is not in the safe output allowlist for ESP32-WROOM-32", c.Gpio)
+		if !validKind(c.Kind) {
+			return fmt.Errorf("channel %d: kind must be relay|input|analog", c.ID)
+		}
+		if !pinAllows(c.Gpio, c.Kind) {
+			p, ok := gpioByNum[c.Gpio]
+			why := "does not exist on ESP32-WROOM-32"
+			if ok && p.Note != "" {
+				why = p.Note
+			} else if ok {
+				why = "not usable for " + c.Kind
+			}
+			return fmt.Errorf("GPIO %d cannot be used as %s (%s)", c.Gpio, c.Kind, why)
 		}
 		if seenPin[c.Gpio] {
 			return fmt.Errorf("GPIO %d used by more than one channel", c.Gpio)
@@ -307,13 +353,14 @@ func (a *App) pushChannels(dev string, chs []Channel) error {
 	op := uuid.NewString()
 	type hw struct {
 		ID        int    `json:"id"`
+		Kind      string `json:"kind"`
 		Gpio      int    `json:"gpio"`
 		ActiveLow bool   `json:"activeLow"`
 		Policy    string `json:"policy"`
 	}
 	list := []hw{}
 	for _, c := range chs {
-		list = append(list, hw{c.ID, c.Gpio, c.ActiveLow, c.DefaultPolicy})
+		list = append(list, hw{c.ID, c.Kind, c.Gpio, c.ActiveLow, c.DefaultPolicy})
 	}
 	payload, _ := json.Marshal(map[string]any{"type": "channels", "opId": op, "expiresAt": time.Now().Add(15 * time.Second).Unix(), "channels": list})
 	wait := a.pending.add(op)
@@ -338,16 +385,12 @@ func (a *App) saveChannels(dev string, chs []Channel) error {
 	ids := []any{dev}
 	ph := []string{}
 	for _, c := range chs {
-		al := 0
-		if c.ActiveLow {
-			al = 1
-		}
-		if c.Label == "" {
-			c.Label = fmt.Sprintf("Relay %d", c.ID)
-		}
-		tx.Exec(`INSERT INTO relay_channels(device_id,channel_id,gpio_pin,active_low,label,default_policy) VALUES (?,?,?,?,?,?)
-			ON CONFLICT(device_id,channel_id) DO UPDATE SET gpio_pin=excluded.gpio_pin,active_low=excluded.active_low,label=excluded.label,default_policy=excluded.default_policy`,
-			dev, c.ID, c.Gpio, al, c.Label, c.DefaultPolicy)
+		normalizeChannel(&c)
+		// a channel whose kind changed starts with an unknown state
+		tx.Exec(`INSERT INTO relay_channels(device_id,channel_id,kind,gpio_pin,active_low,label,default_policy) VALUES (?,?,?,?,?,?,?)
+			ON CONFLICT(device_id,channel_id) DO UPDATE SET gpio_pin=excluded.gpio_pin,active_low=excluded.active_low,label=excluded.label,default_policy=excluded.default_policy,
+			last_reported_state=CASE WHEN kind=excluded.kind THEN last_reported_state ELSE 'UNKNOWN' END, kind=excluded.kind`,
+			dev, c.ID, c.Kind, c.Gpio, b2i(c.ActiveLow), c.Label, c.DefaultPolicy)
 		ids = append(ids, c.ID)
 		ph = append(ph, "?")
 	}
@@ -362,6 +405,9 @@ func (a *App) handlePutChannels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(in, func(i, j int) bool { return in[i].ID < in[j].ID })
+	for i := range in {
+		normalizeChannel(&in[i])
+	}
 	if err := validateChannels(in); err != nil {
 		jsonErr(w, 400, err.Error())
 		return
@@ -381,6 +427,7 @@ func (a *App) handlePutChannel(w http.ResponseWriter, r *http.Request) {
 	ch, _ := strconv.Atoi(r.PathValue("ch"))
 	var in struct {
 		Label         *string `json:"label"`
+		Kind          *string `json:"kind"`
 		Gpio          *int    `json:"gpio"`
 		ActiveLow     *bool   `json:"activeLow"`
 		DefaultPolicy *string `json:"defaultPolicy"`
@@ -406,18 +453,22 @@ func (a *App) handlePutChannel(w http.ResponseWriter, r *http.Request) {
 	if in.Gpio != nil {
 		chs[idx].Gpio = *in.Gpio
 	}
+	if in.Kind != nil {
+		chs[idx].Kind = *in.Kind
+	}
 	if in.ActiveLow != nil {
 		chs[idx].ActiveLow = *in.ActiveLow
 	}
 	if in.DefaultPolicy != nil {
 		chs[idx].DefaultPolicy = *in.DefaultPolicy
 	}
+	normalizeChannel(&chs[idx])
 	if err := validateChannels(chs); err != nil {
 		jsonErr(w, 400, err.Error())
 		return
 	}
 	n := chs[idx]
-	if n.Gpio != old.Gpio || n.ActiveLow != old.ActiveLow || n.DefaultPolicy != old.DefaultPolicy {
+	if n.Gpio != old.Gpio || n.ActiveLow != old.ActiveLow || n.DefaultPolicy != old.DefaultPolicy || n.Kind != old.Kind {
 		if err := a.pushChannels(dev, chs); err != nil {
 			jsonErr(w, 409, err.Error())
 			return
@@ -459,12 +510,18 @@ func (a *App) handleCommand(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 404, "device not found")
 		return
 	}
-	found := false
-	for _, c := range d.Channels {
-		found = found || c.ID == ch
+	var target *Channel
+	for i := range d.Channels {
+		if d.Channels[i].ID == ch {
+			target = &d.Channels[i]
+		}
 	}
-	if !found {
+	if target == nil {
 		jsonErr(w, 404, "channel not found on device")
+		return
+	}
+	if target.Kind != "relay" {
+		jsonErr(w, 400, "channel "+strconv.Itoa(ch)+" is an "+target.Kind+" – it can only be read, not switched")
 		return
 	}
 	if !d.Online {
@@ -877,15 +934,7 @@ func (a *App) handleSystem(w http.ResponseWriter, r *http.Request) {
 		"tlsCAPinned":         a.cfg.CAFile != "",
 		"tlsHostnameVerified": !a.cfg.SkipHostname,
 		"emqxApi":             api,
-		"safeGpio":            sortedKeys(safeGPIO),
+		"gpio":                gpioCatalog,
+		"maxChannels":         maxChannels,
 	})
-}
-
-func sortedKeys(m map[int]bool) []int {
-	out := []int{}
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Ints(out)
-	return out
 }

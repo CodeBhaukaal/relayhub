@@ -158,8 +158,11 @@ function SwitchCard({ w, dev, edit, pending, shared, onToggle, onEdit, onDup, on
   const unknown = ch && ch.state === 'UNKNOWN'
   const I = ICONS[w.icon] || ICONS.power
   const col = COLORS[w.color] || COLORS.emerald
-  const disabled = edit || unmapped || offline || pending === 'pending'
-  const status = unmapped ? 'Not mapped' : offline ? 'Device offline' : pending === 'pending' ? 'Waiting for device…'
+  const sensor = !!ch && (ch.kind || 'relay') !== 'relay'
+  const analog = ch?.kind === 'analog'
+  const disabled = edit || unmapped || offline || pending === 'pending' || sensor
+  const status = sensor && !offline ? (unknown ? 'No data yet' : analog ? `${ch!.state} · ${Math.round(Number(ch!.state) / 40.95)}%` : on ? 'Active' : 'Idle')
+    : unmapped ? 'Not mapped' : offline ? 'Device offline' : pending === 'pending' ? 'Waiting for device…'
     : pending === 'timeout' ? 'No ack – state unknown' : pending === 'error' ? 'Command failed' : unknown ? 'State unknown' : on ? 'On' : 'Off'
 
   return (
@@ -174,7 +177,11 @@ function SwitchCard({ w, dev, edit, pending, shared, onToggle, onEdit, onDup, on
           <div className={`grid size-11 place-items-center rounded-2xl transition ${on && !offline ? col.on : 'bg-zinc-100 text-zinc-500 dark:bg-white/[0.06] dark:text-zinc-400'}`}>
             {pending === 'pending' ? <Loader2 size={20} className="animate-spin" /> : <I size={20} />}
           </div>
-          {!edit && (
+          {!edit && analog && !offline && !unknown && (
+            <span className="text-2xl font-semibold tabular-nums">{Math.round(Number(ch!.state) / 40.95)}<span className="muted text-sm">%</span></span>
+          )}
+          {!edit && sensor && !analog && <span className={`mt-1 size-3 rounded-full ${on && !offline ? col.dot : 'bg-zinc-300 dark:bg-white/15'}`} />}
+          {!edit && !sensor && (
             <span className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition ${on && !offline ? col.dot : 'bg-zinc-300 dark:bg-white/15'}`}>
               <span className={`absolute size-5 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
             </span>
@@ -229,7 +236,7 @@ function WidgetEditor({ value, onClose, onSave, devices, widgets, groups }: {
           <select className="input" disabled={!dev} value={w.channelId ?? ''} onChange={e => set({ channelId: Number(e.target.value) })}>
             {dev?.channels.map(c => {
               const used = widgets.filter(x => x.id !== w.id && x.deviceId === dev.id && x.channelId === c.id).length
-              return <option key={c.id} value={c.id}>CH{c.id} · {c.label} · GPIO{c.gpio}{used ? ` (used by ${used})` : ''}</option>
+              return <option key={c.id} value={c.id}>CH{c.id} · {c.label} · GPIO{c.gpio}{c.kind && c.kind !== 'relay' ? ` · ${c.kind}` : ''}{used ? ` (used by ${used})` : ''}</option>
             })}
           </select>
         </div>

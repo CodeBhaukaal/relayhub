@@ -20,3 +20,9 @@ deploy/backups/
 PLAN.md
 firmware/**/build/
 *.tsbuildinfo
+# flasher build output
+tools/flasher/build/
+tools/flasher/dist/
+tools/flasher/firmware_bin/
+tools/flasher/apk_template/
+__pycache__/

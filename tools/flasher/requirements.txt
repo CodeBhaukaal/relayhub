@@ -1,0 +1,7 @@
+esptool>=5.0,<6
+pyserial>=3.5
+intelhex>=2.3
+qrcode>=7.4
+pillow>=10
+cryptography>=42
+pyinstaller>=6.0

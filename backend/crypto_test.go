@@ -39,11 +39,25 @@ func TestValidateChannels(t *testing.T) {
 	if validateChannels(bad) == nil {
 		t.Fatal("duplicate gpio accepted")
 	}
-	for _, pin := range []int{0, 2, 5, 6, 12, 15, 34, 39} {
+	// relay outputs: flash, UART, BOOT/LED and input-only pins are refused
+	for _, pin := range []int{0, 1, 2, 3, 6, 11, 20, 24, 34, 39, 40} {
 		c := defaultChannels(1)
 		c[0].Gpio = pin
 		if validateChannels(c) == nil {
-			t.Fatalf("unsafe gpio %d accepted", pin)
+			t.Fatalf("unsafe relay gpio %d accepted", pin)
+		}
+	}
+	// strapping pins are allowed (UI warns), input-only pins work as inputs/sensors
+	cases := []struct {
+		pin  int
+		kind string
+		ok   bool
+	}{{5, "relay", true}, {12, "relay", true}, {34, "input", true}, {36, "analog", true},
+		{25, "analog", false}, {6, "input", false}, {16, "pwm", false}}
+	for _, tc := range cases {
+		c := []Channel{{ID: 1, Kind: tc.kind, Gpio: tc.pin, DefaultPolicy: "off"}}
+		if (validateChannels(c) == nil) != tc.ok {
+			t.Fatalf("gpio %d as %s: want ok=%v", tc.pin, tc.kind, tc.ok)
 		}
 	}
 }

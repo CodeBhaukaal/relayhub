@@ -133,13 +133,15 @@ func (a *App) onMessage(_ mqtt.Client, m mqtt.Message) {
 			Online   bool   `json:"online"`
 			Fw       string `json:"fw"`
 			Pubkey   string `json:"pubkey"`
+			Model    string `json:"model"`
 			Ssid     string `json:"ssid"`
 			IP       string `json:"ip"`
 			Rssi     *int   `json:"rssi"`
 			Channels []struct {
-				ID        int  `json:"id"`
-				Gpio      int  `json:"gpio"`
-				ActiveLow bool `json:"activeLow"`
+				ID        int    `json:"id"`
+				Kind      string `json:"kind"`
+				Gpio      int    `json:"gpio"`
+				ActiveLow bool   `json:"activeLow"`
 			} `json:"channels"`
 		}
 		if json.Unmarshal(m.Payload(), &p) != nil {
@@ -149,15 +151,29 @@ func (a *App) onMessage(_ mqtt.Client, m mqtt.Message) {
 		a.db.QueryRow(`SELECT online FROM devices WHERE id=?`, dev).Scan(&was)
 		if p.Online {
 			a.db.Exec(`UPDATE devices SET online=1,last_seen=?,firmware_version=COALESCE(NULLIF(?,''),firmware_version),
-				pubkey=COALESCE(NULLIF(?,''),pubkey),ssid=?,ip=?,rssi=? WHERE id=?`, now, p.Fw, p.Pubkey, p.Ssid, p.IP, p.Rssi, dev)
-			for _, ch := range p.Channels {
-				al := 0
-				if ch.ActiveLow {
-					al = 1
+				pubkey=COALESCE(NULLIF(?,''),pubkey),model=COALESCE(NULLIF(?,''),model),ssid=?,ip=?,rssi=? WHERE id=?`, now, p.Fw, p.Pubkey, p.Model, p.Ssid, p.IP, p.Rssi, dev)
+			// The pin map chosen in the web UI is the source of truth. If the board
+			// reports a different one (fresh board, older firmware, factory reset),
+			// push ours to it instead of overwriting the user's settings.
+			want := a.loadChannels(dev)
+			same := len(want) == len(p.Channels)
+			for i := 0; same && i < len(want); i++ {
+				k := p.Channels[i].Kind
+				if k == "" {
+					k = "relay"
 				}
-				a.db.Exec(`INSERT INTO relay_channels(device_id,channel_id,gpio_pin,active_low,label) VALUES (?,?,?,?,?)
-					ON CONFLICT(device_id,channel_id) DO UPDATE SET gpio_pin=excluded.gpio_pin, active_low=excluded.active_low`,
-					dev, ch.ID, ch.Gpio, al, fmt.Sprintf("Relay %d", ch.ID))
+				c := p.Channels[i]
+				same = want[i].ID == c.ID && want[i].Gpio == c.Gpio && want[i].ActiveLow == c.ActiveLow && want[i].Kind == k
+			}
+			if !same && len(want) > 0 {
+				go func() {
+					time.Sleep(1500 * time.Millisecond) // let the device finish subscribing
+					if err := a.pushChannels(dev, want); err != nil {
+						a.audit(dev, "channels_sync_failed", map[string]any{"error": err.Error()})
+					} else {
+						a.audit(dev, "channels_synced", map[string]any{"count": len(want)})
+					}
+				}()
 			}
 		} else {
 			a.db.Exec(`UPDATE devices SET online=0 WHERE id=?`, dev)
@@ -197,7 +213,7 @@ func (a *App) onMessage(_ mqtt.Client, m mqtt.Message) {
 		if json.Unmarshal(m.Payload(), &p) != nil {
 			return
 		}
-		if p.ReportedState == "ON" || p.ReportedState == "OFF" {
+		if p.ReportedState == "ON" || p.ReportedState == "OFF" || isAnalogValue(p.ReportedState) {
 			a.db.Exec(`UPDATE relay_channels SET last_reported_state=?,reported_at=? WHERE device_id=? AND channel_id=?`, p.ReportedState, now, dev, ch)
 		}
 		if p.CommandID != "" {
@@ -287,4 +303,10 @@ func (a *App) janitor(ctx context.Context) {
 		a.db.Exec(`UPDATE provisioning_operations SET state='unreachable',detail='no device acknowledgement before timeout' WHERE state IN ('sending','received','switching') AND expires_at < ?`, now-120)
 		a.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, now)
 	}
+}
+
+// isAnalogValue accepts the 0..4095 ADC readings sent for analog channels.
+func isAnalogValue(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 0 && n <= 4095
 }

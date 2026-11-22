@@ -1,8 +1,16 @@
 export type RelayState = 'ON' | 'OFF' | 'UNKNOWN'
+/** relay = on/off output, input = digital sensor/button, analog = ADC 0..4095 */
+export type ChannelKind = 'relay' | 'input' | 'analog'
 
 export interface Channel {
-  id: number; gpio: number; activeLow: boolean; label: string
-  defaultPolicy: 'off' | 'on' | 'restore'; state: RelayState; reportedAt: number
+  id: number; kind: ChannelKind; gpio: number; activeLow: boolean; label: string
+  defaultPolicy: 'off' | 'on' | 'restore'
+  /** ON/OFF for relay and input, a number string 0..4095 for analog */
+  state: RelayState | string; reportedAt: number
+}
+export interface GpioPin {
+  gpio: number; name: string; level: 'safe' | 'caution' | 'input-only' | 'blocked'
+  out: boolean; in: boolean; adc: boolean; pullup: boolean; note: string
 }
 export interface Device {
   id: string; name: string; model: string; firmware: string; online: boolean; lastSeen: number

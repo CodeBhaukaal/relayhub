@@ -11,7 +11,7 @@ export default function Overview() {
   const [, tick] = useState(0)
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 15000); return () => clearInterval(t) }, [])
   useEffect(() => { api('GET', '/api/overview').catch(() => {}) }, [])
-  const chans = devices.flatMap(d => d.channels.map(c => ({ ...c, online: d.online })))
+  const chans = devices.flatMap(d => d.channels.filter(c => (c.kind || 'relay') === 'relay').map(c => ({ ...c, online: d.online })))
   const stats = [
     { label: 'Devices', value: devices.length, icon: Cpu, tone: 'text-zinc-500' },
     { label: 'Online', value: devices.filter(d => d.online).length, icon: Wifi, tone: 'text-emerald-500' },
@@ -45,7 +45,7 @@ export default function Overview() {
                     <div className="truncate text-sm font-medium">{d.name}</div>
                     <div className="muted text-xs">{d.online ? `${d.ssid || 'Wi-Fi'} · ${d.rssi ?? '–'} dBm` : `offline · last seen ${timeAgo(d.lastSeen)}`}</div>
                   </div>
-                  <span className="muted text-xs tabular-nums">{d.channels.filter(c => c.state === 'ON').length}/{d.channels.length} on</span>
+                  <span className="muted text-xs tabular-nums">{d.channels.filter(c => (c.kind || 'relay') === 'relay' && c.state === 'ON').length}/{d.channels.filter(c => (c.kind || 'relay') === 'relay').length} on</span>
                 </Link>
               </li>
             ))}

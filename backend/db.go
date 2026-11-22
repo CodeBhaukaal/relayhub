@@ -96,6 +96,8 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL,
 		detail TEXT NOT NULL DEFAULT ''
 	);`,
+	// v2: channels can be relay outputs, digital inputs or analog sensors
+	`ALTER TABLE relay_channels ADD COLUMN kind TEXT NOT NULL DEFAULT 'relay';`,
 }
 
 func openDB(path string) (*sql.DB, error) {

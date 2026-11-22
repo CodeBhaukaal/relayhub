@@ -71,7 +71,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })
       es.addEventListener('relay', e => {
         const r = JSON.parse((e as MessageEvent).data)
-        if (r.state !== 'ON' && r.state !== 'OFF') return
+        if (r.state !== 'ON' && r.state !== 'OFF' && !/^\d+$/.test(r.state ?? '')) return
         setDevices(list => list.map(d => d.id !== r.deviceId ? d : {
           ...d, channels: d.channels.map(c => c.id === r.channelId ? { ...c, state: r.state, reportedAt: r.at } : c),
         }))
