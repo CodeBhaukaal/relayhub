@@ -236,3 +236,11 @@ Issues and PRs are welcome. Please run `go test ./...` and `npm run build` befor
 [MIT](LICENSE)
 
 <div align="center"><sub>If RelayHub saved you time, consider giving it a ⭐</sub></div>
+
+---
+
+## 🖥 RelayHub Flasher – screenshot
+
+![RelayHub Flasher – ESP32 Flash & Setup tab](docs/screenshots/flasher.png)
+
+*ESP32 – Flash & Setup tab.* Fill in the **hotspot name and password** (required). The setup-page login defaults to `admin` / `admin`. Wi-Fi and cloud details are optional. Press **⚡ Flash & Set up**. Download it from the [latest release](https://github.com/CodeBhaukaal/relayhub/releases/latest).
