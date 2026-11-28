@@ -17,7 +17,9 @@ import (
 )
 
 const sessionCookie = "rh_session"
-const sessionTTL = 12 * time.Hour
+const sessionTTL = 12 * time.Hour       // "Remember me" off: browser-session cookie
+const rememberTTL = 30 * 24 * time.Hour // "Remember me" on: survives closing the browser/app
+const renewAfter = 24 * time.Hour       // sliding renewal at most once a day
 
 type ctxKey int
 
@@ -96,7 +98,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 429, "too many attempts, wait a few minutes")
 		return
 	}
-	var in struct{ Username, Password string }
+	var in struct {
+		Username, Password string
+		Remember           bool
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -110,17 +115,33 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := randHex(32)
-	a.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,?)`, a.hashToken(tok), u.ID, time.Now().Add(sessionTTL).Unix())
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	a.audit("", "login", map[string]any{"user": u.Username, "ip": clientIP(r)})
+	ttl, rem := sessionTTL, 0
+	if in.Remember {
+		ttl, rem = rememberTTL, 1
+	}
+	a.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,remember) VALUES (?,?,?,?)`, a.hashToken(tok), u.ID, time.Now().Add(ttl).Unix(), rem)
+	a.setSessionCookie(w, tok, in.Remember)
+	a.audit("", "login", map[string]any{"user": u.Username, "ip": clientIP(r), "remember": in.Remember})
 	writeJSON(w, 200, u)
+}
+
+// setSessionCookie: persistent (30 days) when remember is set, otherwise a
+// browser-session cookie. Lax (not Strict) so opening the site from a home-screen
+// icon, app or link still sends it; mutations are protected by the X-RelayHub header.
+func (a *App) setSessionCookie(w http.ResponseWriter, tok string, remember bool) {
+	c := &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode}
+	if remember {
+		c.MaxAge = int(rememberTTL.Seconds())
+		c.Expires = time.Now().Add(rememberTTL)
+	}
+	http.SetCookie(w, c)
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		a.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, a.hashToken(c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.cfg.SecureCookies, SameSite: http.SameSiteLaxMode})
 	w.WriteHeader(204)
 }
 
@@ -152,7 +173,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 // authed wraps a handler: valid session required; mutating requests need the
-// X-RelayHub header (simple CSRF defence on top of SameSite=Strict cookies).
+// X-RelayHub header (CSRF defence on top of SameSite=Lax cookies).
 func (a *App) authed(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(sessionCookie)
@@ -161,11 +182,18 @@ func (a *App) authed(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		var u User
-		var exp int64
-		err = a.db.QueryRow(`SELECT u.id,u.username,u.role,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`, a.hashToken(c.Value)).Scan(&u.ID, &u.Username, &u.Role, &exp)
-		if err != nil || exp < time.Now().Unix() {
+		var exp, rem int64
+		th := a.hashToken(c.Value)
+		err = a.db.QueryRow(`SELECT u.id,u.username,u.role,s.expires_at,s.remember FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`, th).Scan(&u.ID, &u.Username, &u.Role, &exp, &rem)
+		now := time.Now()
+		if err != nil || exp < now.Unix() {
 			jsonErr(w, 401, "session expired")
 			return
+		}
+		// sliding expiry for remembered sessions: stays logged in while in use
+		if rem == 1 && exp-now.Unix() < int64((rememberTTL-renewAfter).Seconds()) {
+			a.db.Exec(`UPDATE sessions SET expires_at=? WHERE token_hash=?`, now.Add(rememberTTL).Unix(), th)
+			a.setSessionCookie(w, c.Value, true)
 		}
 		if r.Method != http.MethodGet && r.Header.Get("X-RelayHub") != "1" {
 			jsonErr(w, 403, "missing CSRF header")

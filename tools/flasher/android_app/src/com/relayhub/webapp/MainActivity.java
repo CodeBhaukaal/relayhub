@@ -239,6 +239,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        // persist the login cookie to disk before Android may kill the process
+        CookieManager.getInstance().flush();
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         web.onResume();
