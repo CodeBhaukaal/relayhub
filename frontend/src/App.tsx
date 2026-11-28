@@ -25,7 +25,20 @@ export default function App() {
   const [checking, setChecking] = useState(true)
   const [nav, setNav] = useState(false)
   const loc = useLocation()
-  useEffect(() => { api<User>('GET', '/api/auth/me').then(setUser).catch(() => {}).finally(() => setChecking(false)) }, [setUser])
+  useEffect(() => {
+    // Only a real 401 means "signed out". Network errors (app cold start, server
+    // restarting, phone offline) are retried instead of dropping to the login page.
+    let stop = false, t: number | undefined
+    const check = (attempt: number) => api<User>('GET', '/api/auth/me')
+      .then(u => { if (!stop) { setUser(u); setChecking(false) } })
+      .catch((e: any) => {
+        if (stop) return
+        if (e?.status === 401 || e?.status === 403 || attempt >= 5) setChecking(false)
+        else t = window.setTimeout(() => check(attempt + 1), 1000 * (attempt + 1))
+      })
+    check(0)
+    return () => { stop = true; clearTimeout(t) }
+  }, [setUser])
   useEffect(() => setNav(false), [loc.pathname])
 
   if (checking) return <div className="grid h-full place-items-center"><div className="size-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" /></div>

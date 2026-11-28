@@ -98,6 +98,8 @@ var migrations = []string{
 	);`,
 	// v2: channels can be relay outputs, digital inputs or analog sensors
 	`ALTER TABLE relay_channels ADD COLUMN kind TEXT NOT NULL DEFAULT 'relay';`,
+	// v3: "Remember me" sessions (30 days, sliding)
+	`ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func openDB(path string) (*sql.DB, error) {
